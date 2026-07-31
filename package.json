@@ -1,0 +1,23 @@
+{
+  "name": "dream-canvas",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "concurrently -n WEB,API -c cyan,magenta \"pnpm --filter @dream-canvas/web dev\" \"pnpm --filter @dream-canvas/api start:dev\"",
+    "dev:web": "pnpm --filter @dream-canvas/web dev",
+    "dev:api": "pnpm --filter @dream-canvas/api start:dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.2"
+  }
+}
