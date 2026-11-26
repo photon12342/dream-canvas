@@ -32,6 +32,9 @@ interface AgnesVideoTask {
   status?: string;
   progress?: number;
   error?: unknown;
+  url?: string;
+  output_url?: string;
+  video_url?: string;
   metadata?: {
     url?: string;
   };
@@ -220,19 +223,31 @@ export class GenerationsService {
     if (!capabilities) {
       throw new Error("视频模型尚未配置");
     }
-    const resolution = input.resolution || capabilities.defaultResolution;
-    const size = videoSizeForResolution(resolution, input.ratio);
-    const numFrames = videoFramesForDuration(job.model, input.duration);
     const referenceImage = await this.resolveReferenceImage(input.image);
-    const payload = {
-      model: job.model,
-      prompt: job.prompt,
-      width: size.width,
-      height: size.height,
-      num_frames: numFrames,
-      frame_rate: capabilities.duration.frameRate,
-      ...(referenceImage ? { image: referenceImage } : {}),
-    };
+    const durationStr = input.duration ? String(input.duration) : "5";
+    const isFlashModel = job.model.includes("flash");
+    const resolution = isFlashModel
+      ? "720P"
+      : input.resolution || capabilities.defaultResolution;
+
+    const payload: Record<string, unknown> = referenceImage
+      ? {
+          model: job.model,
+          prompt: job.prompt,
+          mode: "reference",
+          seconds: durationStr,
+          size: resolution,
+          aspect_ratio: input.ratio || "16:9",
+          images: [referenceImage],
+        }
+      : {
+          model: job.model,
+          prompt: job.prompt,
+          mode: "text",
+          seconds: durationStr,
+          size: resolution,
+          aspect_ratio: input.ratio || "16:9",
+        };
 
     const task = await this.requestJsonWithRateLimit<AgnesVideoTask>(
       `${this.cleanBaseUrl(provider.baseUrl)}/videos`,
@@ -244,43 +259,33 @@ export class GenerationsService {
       },
     );
 
-    const videoId = task.video_id;
-    const taskId = task.task_id || task.id;
-    if (!videoId && !taskId) {
+    const videoId = task.video_id || task.task_id || task.id;
+    if (!videoId) {
       throw new Error("Agnes 视频任务未返回 video_id 或 task_id");
     }
     await this.updateJob(job.id, {
-      externalTaskId: taskId,
+      externalTaskId: task.task_id || task.id,
       externalVideoId: videoId,
     });
 
     for (let attempt = 0; attempt < 48; attempt += 1) {
-      await this.wait(attempt === 0 ? 20_000 : 15_000);
+      await this.wait(attempt === 0 ? 10_000 : 8_000);
 
       let result: AgnesVideoTask;
       try {
-        result = taskId
-          ? await this.requestJson<AgnesVideoTask>(
-              `${this.cleanBaseUrl(provider.baseUrl)}/videos/${encodeURIComponent(taskId)}`,
-              {
-                method: "GET",
-                headers: this.headers(provider.apiKey, false),
-                signal: AbortSignal.timeout(60_000),
-              },
-            )
-          : await this.requestJson<AgnesVideoTask>(
-              `${this.agnesApiRoot(provider.baseUrl)}/agnesapi?video_id=${encodeURIComponent(videoId!)}&model_name=${encodeURIComponent(job.model)}`,
-              {
-                method: "GET",
-                headers: this.headers(provider.apiKey, false),
-                signal: AbortSignal.timeout(60_000),
-              },
-            );
+        result = await this.requestJson<AgnesVideoTask>(
+          `${this.agnesApiRoot(provider.baseUrl)}/agnesapi?video_id=${encodeURIComponent(videoId)}&model_name=${encodeURIComponent(job.model)}`,
+          {
+            method: "GET",
+            headers: this.headers(provider.apiKey, false),
+            signal: AbortSignal.timeout(60_000),
+          },
+        );
       } catch (error) {
         if (this.isRateLimit(error)) {
           const retryAfterMs =
             error instanceof AgnesHttpError ? error.retryAfterMs : undefined;
-          await this.wait(Math.max(retryAfterMs ?? 0, 30_000));
+          await this.wait(Math.max(retryAfterMs ?? 0, 15_000));
           continue;
         }
         throw error;
@@ -291,8 +296,14 @@ export class GenerationsService {
         progress: result.progress,
       });
 
-      if (result.status === "completed" && result.metadata?.url) {
-        return result.metadata.url;
+      const outputUrl =
+        result.metadata?.url ||
+        result.output_url ||
+        result.url ||
+        result.video_url;
+
+      if (result.status === "completed" && outputUrl) {
+        return outputUrl;
       }
       if (result.status === "failed") {
         throw new Error(
@@ -348,16 +359,20 @@ export class GenerationsService {
     url: string,
     init: RequestInit,
   ): Promise<T> {
-    for (let attempt = 0; attempt < 4; attempt += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
         return await this.requestJson<T>(url, init);
       } catch (error) {
-        if (!this.isRateLimit(error) || attempt === 3) {
+        if (!this.isRateLimit(error) || attempt === 4) {
           throw error;
         }
         const retryAfterMs =
           error instanceof AgnesHttpError ? error.retryAfterMs : undefined;
-        await this.wait(Math.max(retryAfterMs ?? 0, 30_000));
+        const defaultWait =
+          error instanceof AgnesHttpError && error.status === 503
+            ? 8_000
+            : 20_000;
+        await this.wait(Math.max(retryAfterMs ?? 0, defaultWait));
       }
     }
     throw new Error("Agnes API 请求重试次数已耗尽");
@@ -442,9 +457,12 @@ export class GenerationsService {
   }
 
   private isRateLimit(error: unknown) {
-    return error instanceof AgnesHttpError ||
-      Boolean(error && typeof error === "object" && "status" in error)
-      ? (error as { status?: number }).status === 429
-      : false;
+    const status =
+      error instanceof AgnesHttpError
+        ? error.status
+        : Boolean(error && typeof error === "object" && "status" in error)
+          ? (error as { status?: number }).status
+          : undefined;
+    return status === 429 || status === 503;
   }
 }
