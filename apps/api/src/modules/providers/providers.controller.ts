@@ -1,4 +1,12 @@
-import { Body, Controller, Delete, Get, Param, Post } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
 import { UpsertProviderDto } from "./dto/upsert-provider.dto";
 import { ProvidersService } from "./providers.service";
 
@@ -7,8 +15,8 @@ export class ProvidersController {
   constructor(private readonly providers: ProvidersService) {}
 
   @Get()
-  list() {
-    return this.providers.list();
+  list(@Query("includeModels") includeModels?: string) {
+    return this.providers.list(includeModels === "true");
   }
 
   @Post()

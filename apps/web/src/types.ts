@@ -83,6 +83,8 @@ export interface ProviderConfig {
   apiKeyPreview?: string;
   hasApiKey: boolean;
   videoCapabilities?: VideoModelCapabilities;
+  models?: { image: string[]; video: VideoModelCapabilities[] };
+  modelListUnavailable?: boolean;
   createdAt: string;
   updatedAt: string;
 }

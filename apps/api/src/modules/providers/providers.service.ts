@@ -12,6 +12,11 @@ import type { UpsertProviderDto } from "./dto/upsert-provider.dto";
 export type PublicProvider = Omit<ProviderRecord, "apiKeyEncrypted"> & {
   hasApiKey: boolean;
   videoCapabilities?: VideoModelCapabilities;
+  models?: {
+    image: string[];
+    video: VideoModelCapabilities[];
+  };
+  modelListUnavailable?: boolean;
 };
 
 @Injectable()
@@ -21,9 +26,73 @@ export class ProvidersService {
     private readonly secrets: SecretsService,
   ) {}
 
-  async list(): Promise<PublicProvider[]> {
+  async list(includeModels = false): Promise<PublicProvider[]> {
     const database = await this.database.read();
-    return database.providers.map((provider) => this.toPublic(provider));
+    return Promise.all(
+      database.providers.map(async (provider) => {
+        const publicProvider = this.toPublic(provider);
+        if (
+          !includeModels ||
+          provider.kind !== "agnes" ||
+          !provider.enabled ||
+          !provider.apiKeyEncrypted
+        ) {
+          return publicProvider;
+        }
+
+        try {
+          return {
+            ...publicProvider,
+            models: await this.fetchAgnesModels(provider),
+          };
+        } catch {
+          return { ...publicProvider, modelListUnavailable: true };
+        }
+      }),
+    );
+  }
+
+  private async fetchAgnesModels(
+    provider: ProviderRecord,
+  ): Promise<NonNullable<PublicProvider["models"]>> {
+    const url = new URL(provider.baseUrl);
+    url.pathname = url.pathname.replace(/\/+$/, "");
+    if (!url.pathname.endsWith("/v1")) url.pathname += "/v1";
+    url.pathname += "/models";
+
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${this.secrets.decrypt(provider.apiKeyEncrypted!)}`,
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok)
+      throw new Error(`Agnes model list returned ${response.status}`);
+
+    const body = (await response.json()) as {
+      data?: Array<{ id?: unknown }>;
+    } | null;
+    if (!Array.isArray(body?.data)) throw new Error("Invalid Agnes model list");
+
+    const ids = [
+      ...new Set(
+        body.data.flatMap((item) =>
+          typeof item?.id === "string" && item.id.trim()
+            ? [item.id.trim()]
+            : [],
+        ),
+      ),
+    ].sort();
+    return {
+      image: ids.filter((id) => id.startsWith("agnes-image-")),
+      video: ids.flatMap((id) => {
+        const capabilities = id.startsWith("agnes-video-")
+          ? videoCapabilitiesForModel(id)
+          : undefined;
+        return capabilities ? [capabilities] : [];
+      }),
+    };
   }
 
   async upsert(input: UpsertProviderDto): Promise<PublicProvider> {

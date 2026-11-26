@@ -14,11 +14,16 @@ import {
   Palette,
   Plus,
   Settings2,
-  Sparkles,
   UploadCloud,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef } from "react";
+import {
+  nodeModelMessage,
+  nodeModelOptions,
+  normalizeDuration,
+  selectNodeModel,
+} from "../lib/node-models";
 import { useStableField } from "../lib/use-stable-field";
 import type {
   CanvasNodeData,
@@ -42,18 +47,13 @@ interface SelectOption {
   description?: string;
 }
 
-interface ModelSelectOption extends SelectOption {
-  providerId: string;
-  model: string;
-  videoCapabilities?: VideoModelCapabilities;
-}
-
 interface InlineSelectMenuProps {
   ariaLabel: string;
   icon: LucideIcon;
   options: SelectOption[];
   value: string;
   variant: "model" | "compact";
+  placeholder?: string;
   onChange: (value: string) => void;
 }
 
@@ -63,6 +63,7 @@ function InlineSelectMenu({
   options,
   value,
   variant,
+  placeholder = "请选择",
   onChange,
 }: InlineSelectMenuProps) {
   return (
@@ -72,7 +73,10 @@ function InlineSelectMenu({
         aria-label={ariaLabel}
       >
         <Icon className="inline-dropdown-leading-icon" size={15} />
-        <Select.Value className="inline-dropdown-value" placeholder="请选择" />
+        <Select.Value
+          className="inline-dropdown-value"
+          placeholder={placeholder}
+        />
         <Select.Icon asChild>
           <ChevronDown className="inline-dropdown-chevron" size={14} />
         </Select.Icon>
@@ -119,16 +123,6 @@ interface VideoDurationSliderProps {
   value: number;
   capabilities: VideoModelCapabilities["duration"];
   onChange: (value: number) => void;
-}
-
-function normalizeDuration(
-  value: number | undefined,
-  capabilities: VideoModelCapabilities["duration"],
-) {
-  return Math.min(
-    capabilities.max,
-    Math.max(capabilities.min, Math.round(value ?? capabilities.default)),
-  );
 }
 
 function VideoDurationSlider({
@@ -210,40 +204,11 @@ export function InlineNodeEditor({
   onGenerate,
 }: InlineNodeEditorProps) {
   const enabledProviders = providers.filter((provider) => provider.enabled);
-  const activeProvider =
-    enabledProviders.find((provider) => provider.id === data.providerId) ||
-    enabledProviders[0];
-  const modelOptions: ModelSelectOption[] = enabledProviders.flatMap(
-    (provider) => {
-      const model =
-        data.kind === "video"
-          ? provider.videoModel
-          : data.kind === "audio"
-            ? provider.audioModel
-            : provider.imageModel;
-      return model
-        ? [
-            {
-              value: `${provider.id}::${model}`,
-              label: model,
-              description: provider.name,
-              providerId: provider.id,
-              model,
-              videoCapabilities: provider.videoCapabilities,
-            },
-          ]
-        : [];
-    },
-  );
-  const currentModel = data.model || modelOptions[0]?.model || "";
-  const selectedModel =
-    modelOptions.find(
-      (option) =>
-        option.providerId === (data.providerId || activeProvider?.id) &&
-        option.model === currentModel,
-    ) ||
-    modelOptions.find((option) => option.model === currentModel) ||
-    modelOptions[0];
+  const modelOptions = nodeModelOptions(providers, data.kind);
+  const selectedModel = selectNodeModel(modelOptions, data);
+  const requiresModel = data.kind === "image" || data.kind === "video";
+  const modelMessage =
+    requiresModel && !selectedModel ? nodeModelMessage(providers, data) : "";
   const videoCapabilities =
     data.kind === "video"
       ? selectedModel?.videoCapabilities || fallbackVideoCapabilities
@@ -269,7 +234,7 @@ export function InlineNodeEditor({
   onUpdateRef.current = onUpdate;
 
   useEffect(() => {
-    if (data.kind !== "video" || !videoCapabilities) return;
+    if (data.kind !== "video" || !selectedModel || !videoCapabilities) return;
 
     const patch: Partial<CanvasNodeData> = {};
     if (data.resolution !== currentResolution) {
@@ -288,6 +253,7 @@ export function InlineNodeEditor({
     data.kind,
     data.resolution,
     nodeId,
+    selectedModel?.value,
     videoCapabilities,
   ]);
 
@@ -382,6 +348,9 @@ export function InlineNodeEditor({
               options={modelOptions}
               value={selectedModel?.value || ""}
               variant="model"
+              placeholder={
+                data.model ? `${data.model}（当前不可选）` : "选择可用模型"
+              }
               onChange={(value) => {
                 const option = modelOptions.find(
                   (candidate) => candidate.value === value,
@@ -408,6 +377,9 @@ export function InlineNodeEditor({
                 }
               }}
             />
+          )}
+          {modelMessage && modelOptions.length === 0 && (
+            <small role="status">{modelMessage}</small>
           )}
 
           {data.kind !== "audio" && data.kind !== "text" && (
@@ -445,10 +417,6 @@ export function InlineNodeEditor({
               <Copy size={14} />
               批量
             </button>
-            <span className="inline-credit">
-              <Sparkles size={14} />
-              90
-            </span>
             <button
               type="button"
               className="inline-submit-button"
@@ -456,10 +424,14 @@ export function InlineNodeEditor({
               title={
                 enabledProviders.length === 0
                   ? "请先在 API 配置中启用供应商"
-                  : "提交生成任务"
+                  : modelMessage || "提交生成任务"
               }
               onClick={() => onGenerate(nodeId)}
-              disabled={submitting || enabledProviders.length === 0}
+              disabled={
+                submitting ||
+                enabledProviders.length === 0 ||
+                Boolean(modelMessage)
+              }
             >
               {submitting ? (
                 <LoaderCircle size={17} className="spin" />

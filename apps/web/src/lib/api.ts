@@ -77,7 +77,10 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(snapshot),
     }),
-  listProviders: () => request<ProviderConfig[]>("/providers"),
+  listProviders: (includeModels = false) =>
+    request<ProviderConfig[]>(
+      includeModels ? "/providers?includeModels=true" : "/providers",
+    ),
   saveProvider: (provider: ProviderInput) =>
     request<ProviderConfig>("/providers", {
       method: "POST",

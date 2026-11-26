@@ -46,6 +46,12 @@ import {
   NODE_WIDTH,
   ungroupNodes,
 } from "../lib/canvas-layout";
+import {
+  nodeModelMessage,
+  nodeModelOptions,
+  normalizeDuration,
+  selectNodeModel,
+} from "../lib/node-models";
 import type {
   CanvasEdge,
   CanvasNode,
@@ -99,7 +105,7 @@ export function CanvasPage() {
     Promise.all([
       api.getProject(projectId),
       api.getCanvas(projectId),
-      api.listProviders(),
+      api.listProviders(true),
     ])
       .then(([nextProject, nextSnapshot, nextProviders]) => {
         setProject(nextProject);
@@ -638,14 +644,6 @@ function CanvasWorkspace({
     async (nodeId: string) => {
       const targetNode = nodesRef.current.find((node) => node.id === nodeId);
       if (!targetNode) return;
-      const providerId =
-        targetNode.data.providerId ||
-        providers.find((provider) => provider.enabled)?.id;
-      if (!providerId) {
-        showToast("请先在 API 配置中启用供应商");
-        return;
-      }
-
       const kind =
         targetNode.data.kind === "compose"
           ? "compose"
@@ -655,11 +653,47 @@ function CanvasWorkspace({
               ? "audio"
               : "image";
 
+      const requiresModel = kind === "image" || kind === "video";
+      const selectedModel = requiresModel
+        ? selectNodeModel(nodeModelOptions(providers, kind), targetNode.data)
+        : undefined;
+      if (requiresModel && !selectedModel) {
+        showToast(nodeModelMessage(providers, targetNode.data));
+        return;
+      }
+
+      const providerId =
+        selectedModel?.providerId ||
+        targetNode.data.providerId ||
+        providers.find((provider) => provider.enabled)?.id;
+      if (!providerId) {
+        showToast("请先在 API 配置中启用供应商");
+        return;
+      }
+
+      const videoCapabilities = selectedModel?.videoCapabilities;
+      const resolution =
+        videoCapabilities &&
+        !videoCapabilities.resolutions.includes(
+          targetNode.data.resolution || "",
+        )
+          ? videoCapabilities.defaultResolution
+          : targetNode.data.resolution;
+      const duration = videoCapabilities
+        ? normalizeDuration(
+            targetNode.data.duration,
+            videoCapabilities.duration,
+          )
+        : targetNode.data.duration;
+
       if (submittingNodeIdsRef.current.has(nodeId)) return;
       const nextSubmittingNodeIds = new Set(submittingNodeIdsRef.current);
       nextSubmittingNodeIds.add(nodeId);
       submittingNodeIdsRef.current = nextSubmittingNodeIds;
       setSubmittingNodeIds(nextSubmittingNodeIds);
+      if (selectedModel) {
+        updateNode(targetNode.id, { providerId, model: selectedModel.model });
+      }
       try {
         const job = await api.createGeneration({
           projectId: project.id,
@@ -667,10 +701,10 @@ function CanvasWorkspace({
           providerId,
           kind,
           prompt: targetNode.data.prompt,
-          model: targetNode.data.model,
+          model: selectedModel?.model ?? targetNode.data.model,
           ratio: targetNode.data.ratio,
-          resolution: targetNode.data.resolution,
-          duration: targetNode.data.duration,
+          resolution,
+          duration,
           image:
             kind === "video" || kind === "image"
               ? firstUpstreamImageUrl(
@@ -680,7 +714,10 @@ function CanvasWorkspace({
                 )
               : undefined,
         });
-        updateNode(targetNode.id, { status: "queued", providerId });
+        updateNode(targetNode.id, {
+          status: "queued",
+          ...(!selectedModel && { providerId }),
+        });
 
         const deadline = Date.now() + 12 * 60 * 1000;
         let currentJob = job;
@@ -703,8 +740,8 @@ function CanvasWorkspace({
         updateNode(targetNode.id, {
           status: "succeeded",
           mediaUrl: currentJob.outputUrl,
-          mediaType: kind === "video" ? "video" : kind === "audio" ? "audio" : "image",
-          providerId,
+          mediaType:
+            kind === "video" ? "video" : kind === "audio" ? "audio" : "image",
         });
         void refreshAssets();
         showToast(kind === "video" ? "视频生成完成" : "图片生成完成");

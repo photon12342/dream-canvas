@@ -2602,18 +2602,6 @@ select:focus-visible {
   flex: 0 0 auto;
 }
 
-.inline-credit {
-  display: flex;
-  height: 34px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.065);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.026);
-  color: #9a9d9d;
-}
-
 .inline-dropdown-trigger.inline-dropdown-model {
   width: 188px;
 }
@@ -2900,18 +2888,6 @@ select:focus-visible {
     opacity: 1;
     transform: translateY(0) scale(1);
   }
-}
-
-.inline-credit {
-  border-color: transparent;
-  background: transparent;
-  color: #747876;
-  font-size: 11px;
-  font-weight: 650;
-}
-
-.inline-credit svg {
-  color: #a17c3f;
 }
 
 .inline-submit-button {
